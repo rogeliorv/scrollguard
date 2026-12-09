@@ -1,6 +1,9 @@
 # ScrollGuard
 
-A tiny Windows background tool that stops an Apple **Magic Mouse** from scrolling by accident when you grab it.
+A tiny Windows background tool that makes an Apple **Magic Mouse** scroll more like it does on a Mac:
+
+- **No accidental scrolling** when you grab the mouse.
+- **Smooth scrolling with momentum**: each scroll step is animated, and a quick flick keeps gliding and slows down after you lift your finger.
 
 On Windows, Apple's Magic Mouse driver turns any touch on the mouse surface into scrolling. When you pick up or push the mouse, your fingers brush the surface and the page jumps. macOS filters these touches out; the Windows driver does not, and it has no sensitivity setting.
 
@@ -8,6 +11,8 @@ ScrollGuard watches mouse input with a low-level mouse hook and drops a scroll w
 
 - the pointer has moved 4 px or more in the last 250 ms (you are moving the mouse, not scrolling), **and**
 - no scroll gesture is already in progress (a scroll that started while the mouse was still keeps going, even if your finger nudges the mouse).
+
+Smooth scrolling: ScrollGuard swallows each real scroll step and replays it as many small steps over a few hundred milliseconds, adding up to exactly the same distance. When you lift your finger after a fast flick (more than about 20 scroll steps a second), it keeps scrolling and slows down. Moving the mouse (after the scroll gesture ends) or clicking stops the glide, like touching the mouse on a Mac.
 
 It is one C# file, has no dependencies, no window, no network access, and reads no files. It works with any mouse, but it was written for the Magic Mouse 2.
 
@@ -61,6 +66,18 @@ Then switch the mouse off and on. To remove it later: `pnputil /enum-drivers` to
 
 The driver is built for Windows 10 and works on Windows 11.
 
+### Optional: the Magic Keyboard driver
+
+The same Boot Camp package has Apple's Magic Keyboard driver, **Keymagic2 6.1.7800.0** (dated 11/11/2019), in `BootCamp/Drivers/Apple/AppleKeyboardMagic2/`. It covers the Magic Keyboard (`PID_0267`) and the Magic Keyboard with Numeric Keypad (`PID_026C`), over USB and Bluetooth. Over Bluetooth it installs only `Keymagic2.sys`, as a keyboard filter. It adds Mac-style keys: Fn+arrows for Home, End, Page Up and Page Down, Fn+Delete for forward delete, and the top row's media keys.
+
+| File | SHA-256 |
+|---|---|
+| `Keymagic2.sys` | `b116cf11b98d9c2d28c3791c0e3170390f39ed17e35b5a14550cd4644451c673` |
+
+```powershell
+pnputil /add-driver .\Keymagic2.inf /install
+```
+
 ### Optional: natural (Mac-style) scrolling
 
 Set `FlipFlopWheel` (vertical) and `FlipFlopHScroll` (horizontal) to `1` under the mouse's device key, then restart the device. From an administrator PowerShell:
@@ -108,6 +125,10 @@ It runs invisibly, and only one copy runs at a time. To stop it: `Stop-Process -
 | `--move-ms N` | 250 | How far back (ms) to look for pointer movement |
 | `--move-px N` | 4 | Movement (px) within that time that counts as "moving the mouse" |
 | `--gesture-ms N` | 300 | A scroll within this many ms of the last allowed scroll is never dropped |
+| `--smooth-ms N` | 70 | How long (ms, time constant) each scroll step is spread over |
+| `--glide-ms N` | 320 | How slowly a glide fades out (ms, time constant) |
+| `--glide X` | 0.5 | How far a flick glides (0 turns momentum off) |
+| `--no-smooth` | | Pass scrolling through unchanged; only drop stray scrolls |
 | `--log` | off | Append a line to `%TEMP%\ScrollGuard.log` for each dropped scroll |
 | `--selftest` | | Run the self-test and exit |
 
@@ -118,6 +139,8 @@ If stray scrolls still get through, raise `--move-ms` or lower `--move-px`. If r
 - A scroll that arrives before the mouse starts moving (fingers land, then you push) is not caught.
 - Low-level hooks don't see input to windows running as administrator unless ScrollGuard also runs as administrator.
 - It filters scrolling from every mouse, not only the Magic Mouse.
+- Smooth scrolling sends many small scroll steps (high-resolution scrolling). Browsers, Office, File Explorer and most modern apps handle them. A few old programs treat every small step as a full one and scroll much too fast; use `--no-smooth` if you rely on one.
+- Scrolling over a window that runs as administrator while a normal window has focus can get lost, because Windows blocks the replayed steps from reaching it. Run ScrollGuard as administrator if you need that.
 
 ## License
 
