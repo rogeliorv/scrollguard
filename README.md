@@ -4,6 +4,8 @@ A tiny Windows background tool that makes an Apple **Magic Mouse** scroll more l
 
 - **No accidental scrolling** when you grab the mouse.
 - **Smooth scrolling with momentum**: each scroll step is animated, and a quick flick keeps gliding and slows down after you lift your finger.
+- **Scroll acceleration**: slow swipes stay precise, fast swipes go proportionally farther, as on macOS.
+- **Swipe between pages**: a quick horizontal swipe in a web browser goes Back or Forward.
 
 On Windows, Apple's Magic Mouse driver turns any touch on the mouse surface into scrolling. When you pick up or push the mouse, your fingers brush the surface and the page jumps. macOS filters these touches out; the Windows driver does not, and it has no sensitivity setting.
 
@@ -13,6 +15,10 @@ ScrollGuard watches mouse input with a low-level mouse hook and drops a scroll w
 - no scroll gesture is already in progress (a scroll that started while the mouse was still keeps going, even if your finger nudges the mouse).
 
 Smooth scrolling: ScrollGuard swallows each real scroll step and replays it as many small steps over a few hundred milliseconds, adding up to exactly the same distance. When you lift your finger after a fast flick (more than about 20 scroll steps a second), it keeps scrolling and slows down. Moving the mouse (after the scroll gesture ends) or clicking stops the glide, like touching the mouse on a Mac.
+
+Acceleration: below 8 scroll steps a second, each step scrolls its normal distance. Above that, steps are boosted, up to 3x at 24 steps a second.
+
+Swipe between pages: a quick, mostly horizontal swipe (3 scroll steps' worth within 400 ms) sends the Back or Forward key, once per swipe, when a browser (Edge, Chrome, Firefox, Brave, Opera, Vivaldi, Arc) has focus and is under the pointer. Horizontal scrolling still reaches the page.
 
 It is one C# file, has no dependencies, no window, no network access, and reads no files. It works with any mouse, but it was written for the Magic Mouse 2.
 
@@ -104,7 +110,7 @@ Check it:
 .\ScrollGuard.exe --selftest | Out-Host
 ```
 
-The self-test injects a few real mouse moves and scroll clicks (your cursor moves briefly and the window under it scrolls a little) and prints `PASS`/`FAIL` for each case. Keep your hands off the mouse while it runs: real movement during the test makes the first case fail, correctly.
+The self-test injects a few real mouse moves and scroll clicks (your cursor moves briefly and the window under it scrolls a little) and prints `PASS`/`FAIL` for each case. It ignores real mouse input, but the pointer-jiggle case reads the real pointer position. Keep your hands off the mouse while it runs: moving it can make that case fail.
 
 ## 3. Run it at login
 
@@ -128,6 +134,11 @@ It runs invisibly, and only one copy runs at a time. To stop it: `Stop-Process -
 | `--smooth-ms N` | 70 | How long (ms, time constant) each scroll step is spread over |
 | `--glide-ms N` | 320 | How slowly a glide fades out (ms, time constant) |
 | `--glide X` | 0.5 | How far a flick glides (0 turns momentum off) |
+| `--accel X` | 1 | Scroll acceleration strength (0 turns it off) |
+| `--no-swipe` | | No Back/Forward on horizontal swipes |
+| `--swipe-reverse` | | Swap which swipe direction is Back |
+| `--swipe-units N` | 360 | Horizontal distance (120 = one scroll step) a swipe needs |
+| `--trace` | off | Record every real scroll step to `%TEMP%\ScrollGuard-trace.log`, for tuning |
 | `--no-smooth` | | Pass scrolling through unchanged; only drop stray scrolls |
 | `--log` | off | Append a line to `%TEMP%\ScrollGuard.log` for each dropped scroll |
 | `--selftest` | | Run the self-test and exit |
