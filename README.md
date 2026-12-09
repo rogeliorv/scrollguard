@@ -68,7 +68,7 @@ The driver is built for Windows 10 and works on Windows 11.
 
 ### Optional: the Magic Keyboard driver
 
-The same Boot Camp package has Apple's Magic Keyboard driver, **Keymagic2 6.1.7800.0** (dated 11/11/2019), in `BootCamp/Drivers/Apple/AppleKeyboardMagic2/`. It covers the Magic Keyboard (`PID_0267`) and the Magic Keyboard with Numeric Keypad (`PID_026C`), over USB and Bluetooth. Over Bluetooth it installs only `Keymagic2.sys`, as a keyboard filter. It adds Mac-style keys: Fn+arrows for Home, End, Page Up and Page Down, Fn+Delete for forward delete, and the top row's media keys.
+The same Boot Camp package has Apple's Magic Keyboard driver, **Keymagic2 6.1.7800.0** (dated 11/11/2019), in `BootCamp/Drivers/Apple/AppleKeyboardMagic2/`. It covers the Magic Keyboard (`PID_0267`) and the Magic Keyboard with Numeric Keypad (`PID_026C`), over USB and Bluetooth. Over Bluetooth it installs only `Keymagic2.sys`, as a keyboard filter. Its INF maps F14, F15 and F16 to Print Screen, Scroll Lock and Pause, and turns on `OSXFnBehavior` (Mac-style top row: media keys, with Fn for F1-F12).
 
 | File | SHA-256 |
 |---|---|
