@@ -34,17 +34,18 @@ static class ScrollGuard
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 
-    static int moveMs = 250, movePx = 4, gestureMs = 300;
+    static int moveMs = 250, movePx = 4, gestureMs = 300, startSteps = 2, startMs = 200;
     static bool testMode, log, smooth = true, swipe = true, swipeReverse;
-    static double accel = 1.0;
-    static int swipeUnits = 360;
+    static double accel = 0.5;
+    static int swipeUnits = 480;
     static StreamWriter trace;
     static readonly string[] browsers = { "msedge", "chrome", "firefox", "brave", "opera", "vivaldi", "arc" };
-    static double smoothTau = 0.07, glideTau = 0.32, glideGain = 0.5, glideMinRate = 2400;
+    static double smoothTau = 0.07, glideTau = 0.32, glideGain = 0.35, glideMinRate = 2400;
     const int releaseMs = 45, rateWindowMs = 150;
     static string logPath = Path.Combine(Path.GetTempPath(), "ScrollGuard.log");
     static readonly Queue<long[]> moves = new Queue<long[]>(); // {time, x, y}
     static long lastPassedScroll = long.MinValue / 2;
+    static readonly List<long[]> held = new List<long[]>(); // {time, horizontal, delta}
     static HookProc guardProc;
 
     // Our own injected scrolls carry this tag so the hook lets them through;
@@ -103,15 +104,38 @@ static class ScrollGuard
                 if (log) File.AppendAllText(logPath, DateTime.Now.ToString("HH:mm:ss.fff") + " dropped scroll\r\n");
                 return (IntPtr)1;
             }
-            lastPassedScroll = now;
-            TrackSwipe(msg == WM_MOUSEHWHEEL, delta, now, d.pt);
-            if (smooth)
+            bool h = msg == WM_MOUSEHWHEEL;
+            if (now - lastPassedScroll > gestureMs)
             {
-                Push(axes[msg == WM_MOUSEWHEEL ? 0 : 1], delta);
+                // A new gesture is held back until it looks deliberate; a grab's lone or mixed steps never start one.
+                held.RemoveAll(e => now - e[0] > startMs);
+                held.Add(new long[] { now, h ? 1 : 0, delta });
+                if (!GestureStarted()) return (IntPtr)1;
+                foreach (var e in held) Pass(e[1] == 1, (int)e[2], now, d.pt, true);
+                held.Clear();
                 return (IntPtr)1;
             }
+            if (Pass(h, delta, now, d.pt, false)) return (IntPtr)1;
         }
         return CallNextHookEx(IntPtr.Zero, code, w, l);
+    }
+
+    internal static bool GestureStarted()
+    {
+        int nv = 0, nh = 0, pv = 0, ph = 0;
+        foreach (var e in held) { if (e[1] == 1) { nh++; if (e[2] > 0) ph++; } else { nv++; if (e[2] > 0) pv++; } }
+        int n = Math.Max(nv, nh), other = Math.Min(nv, nh), pos = nv >= nh ? pv : ph;
+        return n >= startSteps && (pos == 0 || pos == n) && other * 3 < n;
+    }
+
+    // Returns true when the event was consumed (replayed by us) rather than passed on.
+    static bool Pass(bool h, int delta, long now, POINT pt, bool replay)
+    {
+        lastPassedScroll = now;
+        TrackSwipe(h, delta, now, pt);
+        if (smooth) Push(axes[h ? 1 : 0], delta);
+        else if (replay) Send(new MOUSEINPUT { mouseData = delta, flags = h ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL, extra = tag });
+        return smooth || replay;
     }
 
     // Each input step becomes an exponentially decaying velocity whose integral is the step,
@@ -147,7 +171,7 @@ static class ScrollGuard
         if (now - swipeLast > 300) { swipeH = 0; swipeV = 0; swipeFired = false; swipeStart = now; }
         swipeLast = now;
         if (horizontal) swipeH += delta; else swipeV += delta;
-        if (swipe && !swipeFired && Math.Abs(swipeH) >= swipeUnits && Math.Abs(swipeV) * 2 < Math.Abs(swipeH) && now - swipeStart <= 400)
+        if (swipe && !swipeFired && Math.Abs(swipeH) >= swipeUnits && Math.Abs(swipeV) * 3 < Math.Abs(swipeH) && now - swipeStart <= 400)
         {
             swipeFired = true;
             bool back = (swipeH < 0) != swipeReverse;
@@ -246,6 +270,8 @@ static class ScrollGuard
             else if (args[i] == "--no-swipe") swipe = false;
             else if (args[i] == "--swipe-reverse") swipeReverse = true;
             else if (args[i] == "--swipe-units") swipeUnits = int.Parse(args[++i]);
+            else if (args[i] == "--start-steps") startSteps = int.Parse(args[++i]);
+            else if (args[i] == "--start-ms") startMs = int.Parse(args[++i]);
             else if (args[i] == "--trace") trace = new StreamWriter(Path.Combine(Path.GetTempPath(), "ScrollGuard-trace.log"), true) { AutoFlush = true };
             else if (args[i] == "--log") log = true;
             else if (args[i] == "--selftest") selftest = true;
@@ -290,22 +316,28 @@ static class ScrollGuard
         Action<string, bool> report = (name, ok) => { Console.WriteLine((ok ? "PASS " : "FAIL ") + name + "  [events " + events + ", total " + total + "]"); if (!ok) fails++; };
         Action reset = () => { Thread.Sleep(smooth ? 2500 : 600); events = 0; total = 0; };
 
-        reset(); Wheel(); Thread.Sleep(smooth ? 2000 : 200);
+        double accelSaved = accel; accel = 0; // exact totals below; acceleration has its own test
+        reset(); Wheel(); Thread.Sleep(20); Wheel(); Thread.Sleep(smooth ? 2000 : 200);
         report("scroll while mouse is still gets through" + (smooth ? ", smoothly, at full distance" : ""),
-               total == -120 && (!smooth || events >= 5));
+               total == -240 && (!smooth || events >= 5));
+
+        reset(); Wheel(); Thread.Sleep(smooth ? 1500 : 300);
+        report("a lone scroll step (touching the mouse) is dropped", total == 0);
+
+        reset(); Wheel(); Wheel(-120, true); Thread.Sleep(20); Wheel(120, true); Thread.Sleep(smooth ? 1500 : 300);
+        report("mixed vertical and horizontal steps (grabbing) are dropped", total == 0);
 
         reset(); Move(10, 0); Thread.Sleep(20); Move(10, 0); Thread.Sleep(20); Wheel(); Thread.Sleep(smooth ? 1500 : 200);
         report("scroll right after moving the mouse (grab) is dropped", total == 0);
 
-        reset(); Wheel(); Thread.Sleep(50); Move(3, 0); Thread.Sleep(20); Move(3, 0); Thread.Sleep(20); Wheel(); Thread.Sleep(smooth ? 2000 : 200);
-        report("scroll that continues a gesture despite a nudge gets through", total == -240);
+        reset(); Wheel(); Thread.Sleep(20); Wheel(); Thread.Sleep(150); Move(3, 0); Thread.Sleep(20); Move(3, 0); Thread.Sleep(20); Wheel(); Thread.Sleep(smooth ? 2000 : 200);
+        report("scroll that continues a gesture despite a nudge gets through", total == -360);
 
-        reset(); Move(1, 0); Thread.Sleep(20); Move(1, 0); Thread.Sleep(20); Wheel(); Thread.Sleep(smooth ? 2000 : 200);
-        report("scroll after a 2 px jiggle gets through", total == -120);
+        reset(); Move(1, 0); Thread.Sleep(20); Move(1, 0); Thread.Sleep(20); Wheel(); Thread.Sleep(20); Wheel(); Thread.Sleep(smooth ? 2000 : 200);
+        report("scroll after a 2 px jiggle gets through", total == -240);
 
         if (smooth)
         {
-            double accelSaved = accel; accel = 0;
             reset(); for (int i = 0; i < 8; i++) { Wheel(); Thread.Sleep(12); } Thread.Sleep(2500);
             flickTotal = total;
             report("fast flick keeps gliding past its input (-960)", total < -960 * 1.2);
@@ -317,11 +349,11 @@ static class ScrollGuard
             reset(); for (int i = 0; i < 8; i++) { Wheel(); Thread.Sleep(12); } Thread.Sleep(2500);
             report("fast scrolling is accelerated", total < flickTotal * 1.3);
         }
-        reset(); for (int i = 0; i < 4; i++) { Wheel(-120, true); Thread.Sleep(15); } Thread.Sleep(400);
+        reset(); for (int i = 0; i < 5; i++) { Wheel(-120, true); Thread.Sleep(15); } Thread.Sleep(400);
         Console.WriteLine((navBack == 1 && navFwd == 0 ? "PASS " : "FAIL ") + "quick horizontal swipe goes Back once  [back " + navBack + ", forward " + navFwd + "]");
         if (!(navBack == 1 && navFwd == 0)) fails++;
-        reset(); navBack = 0; Wheel(-120, true); Thread.Sleep(400);
-        Console.WriteLine((navBack == 0 ? "PASS " : "FAIL ") + "a single horizontal step does not navigate  [back " + navBack + "]");
+        reset(); navBack = 0; for (int i = 0; i < 3; i++) { Wheel(-120, true); Thread.Sleep(15); } Thread.Sleep(400);
+        Console.WriteLine((navBack == 0 ? "PASS " : "FAIL ") + "a short horizontal scroll does not navigate  [back " + navBack + "]");
         if (navBack != 0) fails++;
         Thread.Sleep(smooth ? 2500 : 600);
         Move(-26, 0);

@@ -14,11 +14,13 @@ ScrollGuard watches mouse input with a low-level mouse hook and drops a scroll w
 - the pointer has moved 4 px or more in the last 250 ms (you are moving the mouse, not scrolling), **and**
 - no scroll gesture is already in progress (a scroll that started while the mouse was still keeps going, even if your finger nudges the mouse).
 
+A new gesture also has to look deliberate before anything scrolls: at least 2 steps in the same direction within 200 ms. A lone step, or the mix of vertical and horizontal steps that a grab produces, is thrown away. This holds back the start of a real scroll by about one step.
+
 Smooth scrolling: ScrollGuard swallows each real scroll step and replays it as many small steps over a few hundred milliseconds, adding up to exactly the same distance. When you lift your finger after a fast flick (more than about 20 scroll steps a second), it keeps scrolling and slows down. Moving the mouse (after the scroll gesture ends) or clicking stops the glide, like touching the mouse on a Mac.
 
-Acceleration: below 8 scroll steps a second, each step scrolls its normal distance. Above that, steps are boosted, up to 3x at 24 steps a second.
+Acceleration: below 8 scroll steps a second, each step scrolls its normal distance. Above that, steps are boosted, up to 2x at 24 steps a second.
 
-Swipe between pages: a quick, mostly horizontal swipe (3 scroll steps' worth within 400 ms) sends the Back or Forward key, once per swipe, when a browser (Edge, Chrome, Firefox, Brave, Opera, Vivaldi, Arc) has focus and is under the pointer. Horizontal scrolling still reaches the page.
+Swipe between pages: a quick, mostly horizontal swipe (4 scroll steps' worth within 400 ms, at least 3 times more horizontal than vertical) sends the Back or Forward key, once per swipe, when a browser (Edge, Chrome, Firefox, Brave, Opera, Vivaldi, Arc) has focus and is under the pointer. Horizontal scrolling still reaches the page.
 
 It is one C# file, has no dependencies, no window, no network access, and reads no files. It works with any mouse, but it was written for the Magic Mouse 2.
 
@@ -131,13 +133,15 @@ It runs invisibly, and only one copy runs at a time. To stop it: `Stop-Process -
 | `--move-ms N` | 250 | How far back (ms) to look for pointer movement |
 | `--move-px N` | 4 | Movement (px) within that time that counts as "moving the mouse" |
 | `--gesture-ms N` | 300 | A scroll within this many ms of the last allowed scroll is never dropped |
+| `--start-steps N` | 2 | Same-direction steps a new gesture needs before it scrolls (1 turns this off) |
+| `--start-ms N` | 200 | Time window (ms) for those steps |
 | `--smooth-ms N` | 70 | How long (ms, time constant) each scroll step is spread over |
 | `--glide-ms N` | 320 | How slowly a glide fades out (ms, time constant) |
-| `--glide X` | 0.5 | How far a flick glides (0 turns momentum off) |
-| `--accel X` | 1 | Scroll acceleration strength (0 turns it off) |
+| `--glide X` | 0.35 | How far a flick glides (0 turns momentum off) |
+| `--accel X` | 0.5 | Scroll acceleration strength (0 turns it off) |
 | `--no-swipe` | | No Back/Forward on horizontal swipes |
 | `--swipe-reverse` | | Swap which swipe direction is Back |
-| `--swipe-units N` | 360 | Horizontal distance (120 = one scroll step) a swipe needs |
+| `--swipe-units N` | 480 | Horizontal distance (120 = one scroll step) a swipe needs |
 | `--trace` | off | Record every real scroll step to `%TEMP%\ScrollGuard-trace.log`, for tuning |
 | `--no-smooth` | | Pass scrolling through unchanged; only drop stray scrolls |
 | `--log` | off | Append a line to `%TEMP%\ScrollGuard.log` for each dropped scroll |
