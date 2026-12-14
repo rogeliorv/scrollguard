@@ -2,6 +2,8 @@
 
 **Make an Apple Magic Mouse scroll properly on Windows.**
 
+![Magic Mouse → Apple's driver (jerky clicks and stray scrolls) → ScrollGuard (drops strays, smooths, accelerates, glides) → smooth scrolling in your apps](docs/how-it-works.svg)
+
 ## The problem
 
 The Apple Magic Mouse has no scroll wheel: you scroll by sliding a finger on its touch surface. On a Mac that feels great. On Windows it goes wrong in two stages:

@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="300" viewBox="0 0 880 300" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8a8f98"/>
+    </marker>
+    <marker id="swipe" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2f80ed"/>
+    </marker>
+    <linearGradient id="shell" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e6e8ec"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="880" height="300" rx="16" fill="#ffffff"/>
+
+  <!-- Magic Mouse, top view, with a finger swiping -->
+  <rect x="62" y="58" width="96" height="164" rx="48" fill="url(#shell)" stroke="#b9bec7" stroke-width="2"/>
+  <line x1="110" y1="70" x2="110" y2="118" stroke="#d3d7de" stroke-width="1.5"/>
+  <ellipse cx="110" cy="150" rx="13" ry="17" fill="#f2c9a8" stroke="#d9a982" stroke-width="1.5"/>
+  <path d="M110,128 L110,110" stroke="#2f80ed" stroke-width="3" stroke-linecap="round" marker-end="url(#swipe)"/>
+  <path d="M110,172 L110,190" stroke="#2f80ed" stroke-width="3" stroke-linecap="round" marker-end="url(#swipe)"/>
+  <text x="110" y="250" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Magic Mouse</text>
+  <text x="110" y="270" text-anchor="middle" font-size="12.5" fill="#59636e">you scroll with a finger</text>
+
+  <line x1="172" y1="140" x2="218" y2="140" stroke="#8a8f98" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Apple driver: coarse steps plus stray jumps -->
+  <rect x="226" y="62" width="190" height="156" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="321" y="88" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Apple's driver</text>
+  <path d="M248,190 H272 V170 H296 V150 H320 V130 H344 V110 H368" fill="none" stroke="#59636e" stroke-width="2.5"/>
+  <path d="M382,190 V150" stroke="#cf222e" stroke-width="3" stroke-linecap="round"/>
+  <path d="M396,190 V168" stroke="#cf222e" stroke-width="3" stroke-linecap="round"/>
+  <text x="321" y="250" text-anchor="middle" font-size="12.5" fill="#59636e">jerky wheel clicks, and</text>
+  <text x="321" y="268" text-anchor="middle" font-size="12.5" fill="#cf222e">stray scrolls when you grab or click</text>
+
+  <line x1="424" y1="140" x2="470" y2="140" stroke="#8a8f98" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- ScrollGuard -->
+  <rect x="478" y="62" width="190" height="156" rx="12" fill="#eaf3ff" stroke="#2f80ed" stroke-width="2"/>
+  <text x="573" y="88" text-anchor="middle" font-size="15" font-weight="700" fill="#0b5cd5">ScrollGuard</text>
+  <text x="498" y="122" font-size="13" fill="#1f2328"><tspan fill="#cf222e" font-weight="700">✕</tspan>  drops stray scrolls</text>
+  <text x="498" y="148" font-size="13" fill="#1f2328"><tspan fill="#1a7f37" font-weight="700">✓</tspan>  smooth, like a Mac</text>
+  <text x="498" y="174" font-size="13" fill="#1f2328"><tspan fill="#1a7f37" font-weight="700">✓</tspan>  speeds up when fast</text>
+  <text x="498" y="200" font-size="13" fill="#1f2328"><tspan fill="#1a7f37" font-weight="700">✓</tspan>  glides after a flick</text>
+  <text x="573" y="250" text-anchor="middle" font-size="12.5" fill="#59636e">runs quietly in the background</text>
+
+  <line x1="676" y1="140" x2="722" y2="140" stroke="#8a8f98" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Apps: smooth curve -->
+  <rect x="730" y="62" width="120" height="156" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="790" y="88" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Your apps</text>
+  <path d="M746,190 C772,188 784,150 798,124 C808,108 820,104 836,103" fill="none" stroke="#1a7f37" stroke-width="3" stroke-linecap="round"/>
+  <text x="790" y="250" text-anchor="middle" font-size="12.5" fill="#59636e">smooth scrolling</text>
+</svg>
