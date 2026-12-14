@@ -42,6 +42,7 @@ static class ScrollGuard
     static readonly string[] browsers = { "msedge", "chrome", "firefox", "brave", "opera", "vivaldi", "arc" };
     static double smoothTau = 0.07, glideTau = 0.32, glideGain = 0.35, glideMinRate = 2400;
     const int releaseMs = 45, rateWindowMs = 150;
+    const double stopUnits = 12; // the tail below this is sent at once instead of crawling a pixel at a time
     static string logPath = Path.Combine(Path.GetTempPath(), "ScrollGuard.log");
     static readonly Queue<long[]> moves = new Queue<long[]>(); // {time, x, y}
     static long lastPassedScroll = long.MinValue / 2;
@@ -86,8 +87,9 @@ static class ScrollGuard
         var d = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(l, typeof(MSLLHOOKSTRUCT));
         if ((d.extra.ToInt64() & TagMask) == TagBase) return CallNextHookEx(IntPtr.Zero, code, w, l);
         if (testMode && (d.flags & 1) == 0) return CallNextHookEx(IntPtr.Zero, code, w, l); // self-test ignores real hardware
-        long now = (uint)d.time;
+        long now = clock.ElapsedMilliseconds; // d.time wraps after 49.7 days of uptime
         int msg = w.ToInt32();
+        if (msg != WM_MOUSEWHEEL && msg != WM_MOUSEHWHEEL) Trace(now, msg == WM_MOUSEMOVE ? "M\t" + d.pt.x + "\t" + d.pt.y : "B\t" + msg.ToString("X"));
         if (msg == WM_MOUSEMOVE)
         {
             moves.Enqueue(new long[] { now, d.pt.x, d.pt.y });
@@ -98,9 +100,10 @@ static class ScrollGuard
         {
             short delta = (short)(d.mouseData >> 16);
             bool drop = ShouldDrop(now);
-            if (trace != null) trace.WriteLine(now + "\t" + (msg == WM_MOUSEWHEEL ? "V" : "H") + "\t" + delta + (drop ? "\tdropped" : ""));
+            Trace(now, (msg == WM_MOUSEWHEEL ? "V" : "H") + "\t" + delta + (drop ? "\tdropped" : ""));
             if (drop)
             {
+                if (smooth) StopGlides();
                 if (log) File.AppendAllText(logPath, DateTime.Now.ToString("HH:mm:ss.fff") + " dropped scroll\r\n");
                 return (IntPtr)1;
             }
@@ -110,14 +113,26 @@ static class ScrollGuard
                 // A new gesture is held back until it looks deliberate; a grab's lone or mixed steps never start one.
                 held.RemoveAll(e => now - e[0] > startMs);
                 held.Add(new long[] { now, h ? 1 : 0, delta });
+                if (smooth) StopGlides(); // a touch catches a running glide, as on a Mac
                 if (!GestureStarted()) return (IntPtr)1;
-                foreach (var e in held) Pass(e[1] == 1, (int)e[2], now, d.pt, true);
+                int nh = held.FindAll(e => e[1] == 1).Count;
+                long axis = nh * 2 > held.Count ? 1 : 0;
+                foreach (var e in held) if (e[1] == axis) Pass(e[1] == 1, (int)e[2], now, d.pt, true, now - e[0]);
                 held.Clear();
                 return (IntPtr)1;
             }
-            if (Pass(h, delta, now, d.pt, false)) return (IntPtr)1;
+            if (Pass(h, delta, now, d.pt, false, 0)) return (IntPtr)1;
         }
         return CallNextHookEx(IntPtr.Zero, code, w, l);
+    }
+
+    static long lastTrace;
+    static void Trace(long now, string line)
+    {
+        if (trace == null) return;
+        if (now - lastTrace > 1000) trace.Flush(); // a pause in input: flush without slowing busy moments
+        lastTrace = now;
+        trace.WriteLine(now + "\t" + line);
     }
 
     internal static bool GestureStarted()
@@ -129,18 +144,18 @@ static class ScrollGuard
     }
 
     // Returns true when the event was consumed (replayed by us) rather than passed on.
-    static bool Pass(bool h, int delta, long now, POINT pt, bool replay)
+    static bool Pass(bool h, int delta, long now, POINT pt, bool replay, long ageMs)
     {
         lastPassedScroll = now;
         TrackSwipe(h, delta, now, pt);
-        if (smooth) Push(axes[h ? 1 : 0], delta);
+        if (smooth) Push(axes[h ? 1 : 0], delta, ageMs);
         else if (replay) Send(new MOUSEINPUT { mouseData = delta, flags = h ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL, extra = tag });
         return smooth || replay;
     }
 
     // Each input step becomes an exponentially decaying velocity whose integral is the step,
     // boosted when steps come fast (macOS scroll acceleration): 1x below 8 steps/s, up to 1 + 2*accel.
-    static void Push(Axis a, int delta)
+    static void Push(Axis a, int delta, long ageMs)
     {
         lock (gate)
         {
@@ -150,12 +165,11 @@ static class ScrollGuard
             double stepsPerSec = Math.Abs(prior) / 120.0 / (rateWindowMs / 1000.0);
             double gain = 1 + accel * Math.Min(2, Math.Max(0, (stepsPerSec - 8) / 8));
             if (a.vel * delta < 0) { a.vel = 0; a.carry = 0; }
-            else if (a.glided) a.vel = a.vel * a.tau / smoothTau;
             a.tau = smoothTau;
             a.glided = false;
             a.vel += delta * gain / smoothTau;
             a.lastInput = ms;
-            a.recent.Enqueue(new long[] { ms, delta });
+            a.recent.Enqueue(new long[] { ms - ageMs, delta }); // held steps keep their real time, or the rate looks inflated
         }
         wake.Set();
     }
@@ -217,18 +231,17 @@ static class ScrollGuard
                     while (a.recent.Count > 0 && ms - a.recent.Peek()[0] > rateWindowMs) a.recent.Dequeue();
                     if (!a.glided && ms - a.lastInput > releaseMs)
                     {
-                        // Finger lifted: a fast flick keeps gliding, like macOS momentum scrolling.
+                        // Finger lifted: only a fast flick glides on (macOS momentum); a slow scroll just finishes its step.
                         double sum = 0; foreach (var r in a.recent) sum += r[1];
                         double rate = sum / (rateWindowMs / 1000.0);
-                        a.vel = a.vel * a.tau / glideTau + (Math.Abs(rate) >= glideMinRate && rate * a.vel > 0 ? rate * glideGain : 0);
-                        a.tau = glideTau;
+                        if (Math.Abs(rate) >= glideMinRate && rate * a.vel > 0) { a.vel = a.vel * a.tau / glideTau + rate * glideGain; a.tau = glideTau; }
                         a.glided = true;
                     }
                     double decay = Math.Exp(-dt / a.tau);
                     a.carry += a.vel * a.tau * (1 - decay);
                     a.vel *= decay;
                     int n = (int)a.carry;
-                    if (Math.Abs(a.vel * a.tau) < 0.5 && a.glided) { n = (int)Math.Round(a.carry + a.vel * a.tau); a.vel = 0; }
+                    if (Math.Abs(a.vel * a.tau) < stopUnits && a.glided) { n = (int)Math.Round(a.carry + a.vel * a.tau); a.vel = 0; }
                     if (n != 0) { pending.Add(new MOUSEINPUT { mouseData = n, flags = a.flag, extra = tag }); a.carry -= n; }
                     if (a.vel == 0) a.carry = 0; else busy = true;
                 }
@@ -272,7 +285,7 @@ static class ScrollGuard
             else if (args[i] == "--swipe-units") swipeUnits = int.Parse(args[++i]);
             else if (args[i] == "--start-steps") startSteps = int.Parse(args[++i]);
             else if (args[i] == "--start-ms") startMs = int.Parse(args[++i]);
-            else if (args[i] == "--trace") trace = new StreamWriter(Path.Combine(Path.GetTempPath(), "ScrollGuard-trace.log"), true) { AutoFlush = true };
+            else if (args[i] == "--trace") trace = new StreamWriter(Path.Combine(Path.GetTempPath(), "ScrollGuard-trace.log"), true, System.Text.Encoding.ASCII, 1 << 16);
             else if (args[i] == "--log") log = true;
             else if (args[i] == "--selftest") selftest = true;
         }
@@ -289,18 +302,19 @@ static class ScrollGuard
 
     // The observer hook is installed first and the guard second, so the guard sees input first
     // and the observer sums only what the guard lets through (or replays). Real input is injected.
+    static long lastEventMs;
     static int SelfTest()
     {
         int events = 0, total = 0;
+        // The observer also swallows the test's own input, so it never reaches the user's windows.
         HookProc observer = (c, w, l) =>
         {
-            if (c >= 0 && w.ToInt32() == WM_MOUSEWHEEL)
-            {
-                var d = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(l, typeof(MSLLHOOKSTRUCT));
-                bool ours = d.extra == tag, foreign = (d.extra.ToInt64() & TagMask) == TagBase, injected = (d.flags & 1) != 0;
-                if (injected && (ours || !foreign)) { Interlocked.Increment(ref events); Interlocked.Add(ref total, (short)(d.mouseData >> 16)); }
-            }
-            return CallNextHookEx(IntPtr.Zero, c, w, l);
+            if (c < 0) return CallNextHookEx(IntPtr.Zero, c, w, l);
+            var d = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(l, typeof(MSLLHOOKSTRUCT));
+            bool ours = d.extra == tag, foreign = (d.extra.ToInt64() & TagMask) == TagBase, injected = (d.flags & 1) != 0;
+            if (!injected || (foreign && !ours)) return CallNextHookEx(IntPtr.Zero, c, w, l);
+            if (w.ToInt32() == WM_MOUSEWHEEL) { lastEventMs = clock.ElapsedMilliseconds; Interlocked.Increment(ref events); Interlocked.Add(ref total, (short)(d.mouseData >> 16)); }
+            return (IntPtr)1;
         };
         testMode = true;
         int navBack = 0, navFwd = 0;
@@ -321,13 +335,19 @@ static class ScrollGuard
         report("scroll while mouse is still gets through" + (smooth ? ", smoothly, at full distance" : ""),
                total == -240 && (!smooth || events >= 5));
 
+        if (smooth)
+        {
+            reset(); Wheel(); Thread.Sleep(20); Wheel(); long lifted = clock.ElapsedMilliseconds; Thread.Sleep(1500);
+            report("a slow scroll stops within 0.3 s of the last step  [stopped after " + (lastEventMs - lifted) + " ms]", total == -240 && lastEventMs - lifted < 300);
+        }
+
         reset(); Wheel(); Thread.Sleep(smooth ? 1500 : 300);
         report("a lone scroll step (touching the mouse) is dropped", total == 0);
 
         reset(); Wheel(); Wheel(-120, true); Thread.Sleep(20); Wheel(120, true); Thread.Sleep(smooth ? 1500 : 300);
         report("mixed vertical and horizontal steps (grabbing) are dropped", total == 0);
 
-        reset(); Move(10, 0); Thread.Sleep(20); Move(10, 0); Thread.Sleep(20); Wheel(); Thread.Sleep(smooth ? 1500 : 200);
+        reset(); Move(10, 0); Thread.Sleep(20); Move(10, 0); Thread.Sleep(20); Wheel(); Thread.Sleep(20); Wheel(); Thread.Sleep(smooth ? 1500 : 200);
         report("scroll right after moving the mouse (grab) is dropped", total == 0);
 
         reset(); Wheel(); Thread.Sleep(20); Wheel(); Thread.Sleep(150); Move(3, 0); Thread.Sleep(20); Move(3, 0); Thread.Sleep(20); Wheel(); Thread.Sleep(smooth ? 2000 : 200);
@@ -344,7 +364,6 @@ static class ScrollGuard
 
             reset(); for (int i = 0; i < 8; i++) { Wheel(); Thread.Sleep(12); } Thread.Sleep(400); Move(10, 0); Thread.Sleep(20); Move(10, 0); Thread.Sleep(2500);
             report("moving the mouse stops a glide", total > flickTotal * 0.9);
-            Move(-20, 0);
             accel = accelSaved;
             reset(); for (int i = 0; i < 8; i++) { Wheel(); Thread.Sleep(12); } Thread.Sleep(2500);
             report("fast scrolling is accelerated", total < flickTotal * 1.3);
@@ -356,13 +375,22 @@ static class ScrollGuard
         Console.WriteLine((navBack == 0 ? "PASS " : "FAIL ") + "a short horizontal scroll does not navigate  [back " + navBack + "]");
         if (navBack != 0) fails++;
         Thread.Sleep(smooth ? 2500 : 600);
-        Move(-26, 0);
         PostThreadMessage(obsTid, 0x12, IntPtr.Zero, IntPtr.Zero); PostThreadMessage(grdTid, 0x12, IntPtr.Zero, IntPtr.Zero);
         Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
         return fails;
     }
 
     static void Send(MOUSEINPUT mi) { var a = new[] { new INPUT { type = 0, mi = mi } }; SendInput(1, a, Marshal.SizeOf(typeof(INPUT))); }
-    static void Move(int dx, int dy) { Send(new MOUSEINPUT { dx = dx, dy = dy, flags = 0x1 }); }
+    // Absolute positions: the self-test swallows its moves, so the real cursor never follows a relative one.
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+    static POINT testPos; static bool testPosSet;
+    static void Move(int dx, int dy)
+    {
+        if (!testPosSet) { GetCursorPos(out testPos); testPosSet = true; }
+        testPos.x += dx; testPos.y += dy;
+        int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
+        Send(new MOUSEINPUT { dx = (testPos.x * 65535 + w / 2) / (w - 1), dy = (testPos.y * 65535 + h / 2) / (h - 1), flags = 0x8001 });
+    }
     static void Wheel(int delta = -120, bool horizontal = false) { Send(new MOUSEINPUT { mouseData = delta, flags = horizontal ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL }); }
 }
