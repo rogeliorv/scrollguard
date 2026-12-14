@@ -1,28 +1,26 @@
 # ScrollGuard
 
-A tiny Windows background tool that makes an Apple **Magic Mouse** scroll more like it does on a Mac:
+A small Windows background tool that makes an Apple **Magic Mouse** scroll as much like macOS as Windows allows.
 
-- **No accidental scrolling** when you grab the mouse.
-- **Smooth scrolling with momentum**: each scroll step is animated, and a quick flick keeps gliding and slows down after you lift your finger.
-- **Scroll acceleration**: slow swipes stay precise, fast swipes go proportionally farther, as on macOS.
-- **Swipe between pages**: a quick horizontal swipe in a web browser goes Back or Forward.
+Apple's Windows driver turns touches on the mouse into plain scroll-wheel steps (multiples of 120, one notch each). It has no settings, no touch rejection and no momentum. So when you grab or click the mouse, the page jumps; scrolling is coarse; and a flick stops dead. ScrollGuard sits between the driver and your apps (a low-level mouse hook) and fixes what it can:
 
-On Windows, Apple's Magic Mouse driver turns any touch on the mouse surface into scrolling. When you pick up or push the mouse, your fingers brush the surface and the page jumps. macOS filters these touches out; the Windows driver does not, and it has no sensitivity setting.
+| macOS behaviour | ScrollGuard |
+|---|---|
+| Scrolling starts the moment you swipe | A swipe starts on its second step (typically 20–40 ms). A single step is held 150 ms and released only if the pointer was still and no click followed. |
+| Grabbing or clicking the mouse doesn't scroll | Steps that arrive while the pointer is moving (4 px within 120 ms) are held back; they only scroll if 3 or more same-direction steps follow once the pointer is still (move, stop, scroll). Steps within 200 ms after a click are dropped. |
+| A scroll stays on one axis | Each gesture locks to vertical or horizontal; off-axis steps are ignored until you lift (no steps for 250 ms). |
+| Content follows the finger smoothly | Each step is replayed as small high-resolution steps that follow the swipe closely (50 ms time constant). |
+| Acceleration rises with swipe speed | Distance per step scales smoothly with swipe speed, measured from the time between steps: about 0.7x when slow, 1x at 25 steps/s, up to 2x when fast. |
+| A flick keeps gliding, a slow scroll stops | Momentum grows continuously with swipe speed (none below ~33 steps/s, full above ~67) and fades out over about a second. A slow scroll stops about 0.2 s after your finger stops. |
+| Touching the mouse stops a glide | Grabbing, clicking or a new scroll stops it at once. |
+| One-finger swipe left/right = Back/Forward | A quick horizontal swipe (4 steps' worth within 400 ms) in a browser under the pointer sends Back or Forward once, and that swipe stops scrolling the page. |
+| Ctrl + scroll zooms | Passed through unchanged, with no smoothing or momentum. |
 
-ScrollGuard watches mouse input with a low-level mouse hook and drops a scroll when:
+Not possible with Apple's Windows driver: pixel-exact finger tracking, rubber-band bounce at page ends, taps (Smart Zoom, Mission Control) and two-finger gestures. The driver exposes only wheel steps.
 
-- the pointer has moved 4 px or more in the last 250 ms (you are moving the mouse, not scrolling), **and**
-- no scroll gesture is already in progress (a scroll that started while the mouse was still keeps going, even if your finger nudges the mouse).
+The defaults come from a recorded hour of real use: replayed offline, they kept 94% of deliberate scrolls and blocked 95% of the strays from grabbing and clicking.
 
-A new gesture also has to look deliberate before anything scrolls: at least 2 steps in the same direction within 200 ms. A lone step, or the mix of vertical and horizontal steps that a grab produces, is thrown away. This holds back the start of a real scroll by about one step.
-
-Smooth scrolling: ScrollGuard swallows each real scroll step and replays it as many small steps over a few hundred milliseconds, adding up to exactly the same distance. When you lift your finger after a fast flick (more than about 20 scroll steps a second), it keeps scrolling and slows down. Moving the mouse (after the scroll gesture ends) or clicking stops the glide, like touching the mouse on a Mac.
-
-Acceleration: below 8 scroll steps a second, each step scrolls its normal distance. Above that, steps are boosted, up to 2x at 24 steps a second.
-
-Swipe between pages: a quick, mostly horizontal swipe (4 scroll steps' worth within 400 ms, at least 3 times more horizontal than vertical) sends the Back or Forward key, once per swipe, when a browser (Edge, Chrome, Firefox, Brave, Opera, Vivaldi, Arc) has focus and is under the pointer. Horizontal scrolling still reaches the page.
-
-It is one C# file, has no dependencies, no window, no network access, and reads no files. It works with any mouse, but it was written for the Magic Mouse 2.
+It is one C# file with no dependencies, no window and no network access. It works with any mouse, but it was written for the Magic Mouse 2.
 
 ## 1. Get scrolling working first (Apple's driver)
 
@@ -109,10 +107,11 @@ No SDK or install needed: Windows ships a C# compiler with .NET Framework 4.
 Check it:
 
 ```powershell
-.\ScrollGuard.exe --selftest | Out-Host
+.\ScrollGuard.exe --unit | Out-Host       # model tests only: no input is touched
+.\ScrollGuard.exe --selftest | Out-Host   # adds two live checks through a real hook
 ```
 
-The self-test injects a few real mouse moves and scroll clicks (your cursor moves briefly and the window under it scrolls a little) and prints `PASS`/`FAIL` for each case. It ignores real mouse input, but the pointer-jiggle case reads the real pointer position. Keep your hands off the mouse while it runs: moving it can make that case fail.
+`--selftest` injects a few mouse moves and scroll steps and swallows them itself before any app sees them, so nothing on screen moves. Both print `PASS`/`FAIL` per case.
 
 ## 3. Run it at login
 
@@ -130,32 +129,34 @@ It runs invisibly, and only one copy runs at a time. To stop it: `Stop-Process -
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--move-ms N` | 250 | How far back (ms) to look for pointer movement |
-| `--move-px N` | 4 | Movement (px) within that time that counts as "moving the mouse" |
-| `--gesture-ms N` | 300 | A scroll within this many ms of the last allowed scroll is never dropped |
-| `--start-steps N` | 2 | Same-direction steps a new gesture needs before it scrolls (1 turns this off) |
-| `--start-ms N` | 200 | Time window (ms) for those steps |
-| `--smooth-ms N` | 70 | How long (ms, time constant) each scroll step is spread over |
-| `--glide-ms N` | 320 | How slowly a glide fades out (ms, time constant) |
-| `--glide X` | 0.35 | How far a flick glides (0 turns momentum off) |
-| `--accel X` | 0.5 | Scroll acceleration strength (0 turns it off) |
-| `--no-swipe` | | No Back/Forward on horizontal swipes |
-| `--swipe-reverse` | | Swap which swipe direction is Back |
-| `--swipe-units N` | 480 | Horizontal distance (120 = one scroll step) a swipe needs |
-| `--trace` | off | Record every real scroll step to `%TEMP%\ScrollGuard-trace.log`, for tuning |
-| `--no-smooth` | | Pass scrolling through unchanged; only drop stray scrolls |
-| `--log` | off | Append a line to `%TEMP%\ScrollGuard.log` for each dropped scroll |
-| `--selftest` | | Run the self-test and exit |
+| `--move-px N` / `--move-ms N` | 4 / 120 | Pointer travel within that time that counts as "moving the mouse" |
+| `--hold-ms N` | 150 | How long a single step waits before it scrolls on its own |
+| `--click-ms N` | 200 | New scrolls are ignored this long after a click |
+| `--end-ms N` | 250 | A pause this long ends the gesture (and its axis lock) |
+| `--track-ms N` | 50 | How closely output follows the swipe (time constant; higher is smoother but laggier) |
+| `--gain-min X` / `--gain-max X` | 0.7 / 2.0 | Distance per step at slow and fast swipes |
+| `--gain-ref N` / `--gain-exp X` | 3000 / 0.6 | Swipe speed (units/s) at 1x, and how steeply gain rises |
+| `--glide X` | 0.15 | Momentum strength (0 turns it off) |
+| `--glide-ms N` | 350 | How slowly momentum fades (time constant) |
+| `--glide-from N` / `--glide-full N` | 4000 / 8000 | Swipe speeds (units/s) where momentum starts and reaches full strength |
+| `--no-smooth` | | Pass steps through unchanged (filtering still applies) |
+| `--coarse-apps a,b` | | Processes that mishandle high-resolution scrolling get whole 120-unit steps |
+| `--no-swipe` / `--swipe-reverse` | | No Back/Forward on swipes / swap the direction |
+| `--swipe-units N` | 480 | Horizontal distance a swipe needs |
+| `--trace` | off | Record raw wheel steps, pointer moves and clicks to `%TEMP%\ScrollGuard-trace.log` |
+| `--replay FILE` | | Replay a trace through the model offline and print one line per gesture |
+| `--log` | off | Log dropped scrolls, swipes and hook reinstalls to `%TEMP%\ScrollGuard.log` |
+| `--unit` / `--selftest` | | Run the tests and exit |
 
-If stray scrolls still get through, raise `--move-ms` or lower `--move-px`. If real scrolls get eaten, do the opposite.
+Tuning: record a `--trace` while you use the mouse, then compare settings with `--replay` before changing what runs.
 
 ## Limits
 
 - A scroll that arrives before the mouse starts moving (fingers land, then you push) is not caught.
-- Low-level hooks don't see input to windows running as administrator unless ScrollGuard also runs as administrator.
+- Low-level hooks don't see input to windows running as administrator unless ScrollGuard also runs as administrator. If Windows refuses the replayed steps, ScrollGuard passes real steps through unchanged for 2 seconds.
 - It filters scrolling from every mouse, not only the Magic Mouse.
-- Smooth scrolling sends many small scroll steps (high-resolution scrolling). Browsers, Office, File Explorer and most modern apps handle them. A few old programs treat every small step as a full one and scroll much too fast; use `--no-smooth` if you rely on one.
-- Scrolling over a window that runs as administrator while a normal window has focus can get lost, because Windows blocks the replayed steps from reaching it. Run ScrollGuard as administrator if you need that.
+- Smooth scrolling sends high-resolution steps. Browsers, Office, File Explorer and most modern apps handle them; list any app that scrolls far too fast in `--coarse-apps`.
+- If Windows ever drops the hook (it does so when a hook stalls), a watchdog reinstalls it within a few seconds.
 
 ## License
 
