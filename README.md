@@ -1,8 +1,33 @@
 # ScrollGuard
 
-A small Windows background tool that makes an Apple **Magic Mouse** scroll as much like macOS as Windows allows.
+**Make an Apple Magic Mouse scroll properly on Windows.**
 
-Apple's Windows driver turns touches on the mouse into plain scroll-wheel steps (multiples of 120, one notch each). It has no settings, no touch rejection and no momentum. So when you grab or click the mouse, the page jumps; scrolling is coarse; and a flick stops dead. ScrollGuard sits between the driver and your apps (a low-level mouse hook) and fixes what it can:
+## The problem
+
+The Apple Magic Mouse has no scroll wheel: you scroll by sliding a finger on its touch surface. On a Mac that feels great. On Windows it goes wrong in two stages:
+
+1. **Out of the box, scrolling doesn't work at all.** Windows treats the Magic Mouse as a generic mouse: the pointer and clicks work, but touching the surface does nothing.
+2. **With Apple's own Windows driver installed, scrolling works but feels bad.** The driver (from Apple's Boot Camp package) turns every touch into coarse scroll-wheel clicks, with no touch filtering and no settings:
+   - **The page jumps when you grab the mouse or click,** because your fingers brush the surface. This is the most annoying part.
+   - **Scrolling is jerky:** it moves in whole wheel notches instead of following your finger.
+   - **No momentum:** a flick stops dead instead of gliding, and there is no acceleration.
+   - **Diagonal swipes drift sideways,** because nothing locks a scroll to one direction.
+
+## What this repo gives you
+
+1. **A guide to getting Apple's driver** (section 1 below): the official download from Apple's servers, the file hashes to verify it, and how to install it. That fixes stage 1.
+2. **ScrollGuard,** a small background program that fixes stage 2. It sits between Apple's driver and your apps, throws away the accidental scrolls, and turns real scrolling into smooth, Mac-like scrolling with acceleration and momentum.
+
+ScrollGuard is one C# file. It needs no installer and no downloads: Windows already includes the compiler. It has no window, makes no network connections and uses almost no CPU. It works on Windows 10 and 11.
+
+## Quick start
+
+1. Install Apple's mouse driver: [section 1](#1-get-scrolling-working-first-apples-driver).
+2. Build ScrollGuard with one command: [section 2](#2-build-scrollguard).
+3. Start it at login: [section 3](#3-run-it-at-login).
+4. Optional: [natural (Mac-style) scroll direction](#optional-natural-mac-style-scrolling) and the [Magic Keyboard driver](#optional-the-magic-keyboard-driver).
+
+## How ScrollGuard behaves, compared with a Mac
 
 | macOS behaviour | ScrollGuard |
 |---|---|
@@ -16,11 +41,11 @@ Apple's Windows driver turns touches on the mouse into plain scroll-wheel steps 
 | One-finger swipe left/right = Back/Forward | A quick horizontal swipe (4 steps' worth within 400 ms) in a browser under the pointer sends Back or Forward once, and that swipe stops scrolling the page. |
 | Ctrl + scroll zooms | Passed through unchanged, with no smoothing or momentum. |
 
-Not possible with Apple's Windows driver: pixel-exact finger tracking, rubber-band bounce at page ends, taps (Smart Zoom, Mission Control) and two-finger gestures. The driver exposes only wheel steps.
+**Not possible on Windows:** pixel-exact finger tracking, the rubber-band bounce at the end of a page, taps (Smart Zoom, Mission Control) and two-finger gestures. Apple's Windows driver reports only wheel clicks, not finger positions, so no program can recover them without a custom driver.
 
-The defaults come from a recorded hour of real use: replayed offline, they kept 94% of deliberate scrolls and blocked 95% of the strays from grabbing and clicking.
+The defaults were tuned on an hour of recorded real use. Replayed offline, they kept 96% of deliberate scrolls and blocked 94% of the accidental ones from grabbing and clicking.
 
-It is one C# file with no dependencies, no window and no network access. It works with any mouse, but it was written for the Magic Mouse 2.
+It works with any mouse, but it was written for the Magic Mouse 2.
 
 ## 1. Get scrolling working first (Apple's driver)
 
